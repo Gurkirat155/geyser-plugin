@@ -17,35 +17,6 @@ use solana_message::{
 pub struct GeyserStreamPlugin;
 
 
-/*
- Slot	2286
-Bank ID	59
-Signature	53SFxy...
-Index	1
-Is vote	No
-Message type	Legacy
-
-
-Account information
-Index	Account
-0	CDu6x7...
-1	7FDFKc...
-2	System Program
-
-
-Instruction information
-Field	Value
-Instruction count	1
-Program ID	System Program
-Program address	11111111111111111111111111111111
-
-
-Execution information
-Field	Value
-Execution status	Successful
-Fee	5,000 lamports
-Compute units	150
- */
 
  #[derive(Debug)]
 pub struct TransactionSummary {
@@ -55,11 +26,10 @@ pub struct TransactionSummary {
     INDEX: usize,
     IS_VOTE: bool,
     MESSAGE_TYPE: String,
-    // ACCOUNT_INVOLVED: HashMap<u64 ,Address>,
     INSTRUCTIONS: Vec<CompiledInstruction>,
     PROGRAM_ADDRESS: Vec<Address>,
     ACCOUNTS_INVOLVED: Vec<Address>,
-    ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: Vec<Vec<u8>>,
+    ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: Vec<Vec<Address>>,
     EXECUTION_STATUS: bool,
     FEE_IN_LAMPORTS: u64,
     COMPUTE_UNITS: Option<u64>
@@ -187,10 +157,14 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
 
             let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
             let mut program_address: Vec<Address> = Vec::new();
-            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<Address>> = Vec::new();
             
-            for val in instructions.to_vec() {
-                accounts_involved_in_instruction.push(val.accounts);
+            for val in instructions.iter() {
+                let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
+                for account_index in &val.accounts {
+                    accounts_in_single_instruction.push(accounts_involved_in_txn[*account_index as usize]);
+                }
+                accounts_involved_in_instruction.push(accounts_in_single_instruction);
                 program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
             };
             
@@ -224,10 +198,15 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
             
             let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
             let mut program_address: Vec<Address> = Vec::new();
-            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<Address>> = Vec::new();
 
-            for val in instructions.to_vec() {
-                accounts_involved_in_instruction.push(val.accounts);
+            for val in instructions.iter() {
+                // accounts_involved_in_instruction.push(val.accounts);
+                let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
+                for account_index in &val.accounts {
+                    accounts_in_single_instruction.push(accounts_involved_in_txn[*account_index as usize]);
+                }
+                accounts_involved_in_instruction.push(accounts_in_single_instruction);
                 program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
             };
 
@@ -267,10 +246,14 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
             };
 
             let mut program_address: Vec<Address> = Vec::new();
-            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<Address>> = Vec::new();
             
-            for val in instructions.to_vec() {
-                accounts_involved_in_instruction.push(val.accounts);
+            for val in instructions.iter() {
+                let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
+                for account_index in &val.accounts {
+                    accounts_in_single_instruction.push(accounts_involved_in_txn[*account_index as usize]);
+                }
+                accounts_involved_in_instruction.push(accounts_in_single_instruction);
                 program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
             };
             
