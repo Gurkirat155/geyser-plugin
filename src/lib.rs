@@ -10,8 +10,9 @@ use solana_message::{
         v1::{self, CachedMessage},
         AddressLoader, LegacyMessage, SanitizedMessage, SanitizedVersionedMessage,
         VersionedMessage,
+        compiled_instruction::CompiledInstruction
 };
-
+// solana_message::compiled_instruction::CompiledInstruction
 #[derive(Debug)]
 pub struct GeyserStreamPlugin;
 
@@ -55,13 +56,13 @@ pub struct TransactionSummary {
     IS_VOTE: bool,
     MESSAGE_TYPE: String,
     // ACCOUNT_INVOLVED: HashMap<u64 ,Address>,
-    INSTRUCTION_COUNT: usize,
-    PROGRAM_ADDRESS: Address,
+    INSTRUCTIONS: Vec<CompiledInstruction>,
+    PROGRAM_ADDRESS: Vec<Address>,
     ACCOUNTS_INVOLVED: Vec<Address>,
-
+    ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: Vec<Vec<u8>>,
     EXECUTION_STATUS: bool,
     FEE_IN_LAMPORTS: u64,
-    COMPUTE_UNITS: u64
+    COMPUTE_UNITS: Option<u64>
 }
 
 impl GeyserPlugin for GeyserStreamPlugin {
@@ -117,33 +118,22 @@ impl GeyserPlugin for GeyserStreamPlugin {
                     val.data.len()
                 );
             },
-            ReplicaAccountInfoVersions::V0_0_3(val) => {
+            ReplicaAccountInfoVersions::V0_0_3(_) => {
                 // println!("ACCOUNT version 3 : lmaport {} , pubkey {:#?} , write_version {}", val.lamports, bs58::encode(val.pubkey).into_string(), val.write_version);
                 println!("ACCOUNT VERSION 3");
-                if val.txn.is_some() {
-                    println!("This is the TXN INFO {:#?}" , val.txn);
-                }
-                // let txn_info = if let Some(txn)  = &val.txn {
-                //     // println!(val1.)
-                //     format!("This is the TXN INFO{:#?}", txn);
-                // } else {
-                //     "None".to_string();
-                // };
-                // println!("This is the txn info {:#?}", txn_info);
-                println!(
-                    "
-                    slot: {}, bank_id: {}, pubkey: {}, lamports: {}, write_version: {}, data_len: {}", 
-                    slot,
-                    bank_id,
-                    bs58::encode(val.pubkey).into_string(),
-                    val.lamports,
-                    val.write_version,
-                    val.data.len(),
-                    // val.txn.is_some(),
-                    // val.txn,
-                    // txn_info,
-
-                );
+                // if val.txn.is_some() {
+                //     println!("This is the TXN INFO {:#?}" , val.txn);
+                // }
+                // println!(
+                //     "
+                //     slot: {}, bank_id: {}, pubkey: {}, lamports: {}, write_version: {}, data_len: {}", 
+                //     slot,
+                //     bank_id,
+                //     bs58::encode(val.pubkey).into_string(),
+                //     val.lamports,
+                //     val.write_version,
+                //     val.data.len(),
+                // );
             }
         }
         Ok(())
@@ -164,15 +154,12 @@ impl GeyserPlugin for GeyserStreamPlugin {
 
         match transaction {
             ReplicaTransactionInfoVersions::V0_0_1(val) => {
-                // log_details( "1", val.signature, val.is_vote, Some(val.transaction), None, val.transaction_status_meta,  None);
-                // if let Some(val.)
+                set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_1(val));
             },
             ReplicaTransactionInfoVersions::V0_0_2(val) => { 
-                // log_details("2", val.signature, val.is_vote, Some(val.transaction), None, val.transaction_status_meta, Some(val.index));
+                set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_2(val));
             },
-            ReplicaTransactionInfoVersions::V0_0_3(val) => { 
-                // log_details("3", val.signature, val.is_vote, None, Some(val.transaction), val.transaction_status_meta, Some(val.index));
-                // let copy_of_val = val.clone();
+            ReplicaTransactionInfoVersions::V0_0_3(val) => {
                 set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_3(val));
             },
 
@@ -184,39 +171,29 @@ impl GeyserPlugin for GeyserStreamPlugin {
 }
 
 
-/*
-    SLOT: u64,
-    BANK_ID: u64,
-    INDEX: u64,
-    IS_VOTE: bool,
-    MESSAGE_TYPE: String,
-    // ACCOUNT_INVOLVED: HashMap<u64 ,Address>,
-    INSTRUCTION_COUNT: u64,
-    PROGRAM_ADDRESS: Address,
-    ACCOUNTS_INVOLVED: Vec<Address>,
 
-    EXECUTION_STATUS: bool,
-    FEE_IN_LAMPORTS: u64,
-    COMPUTE_UNITS: u64
-*/
 fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransactionInfoVersions )  {
-    // let copy_of_txn__meta_data = txn_meta_data.clone(); //c
+
     match txn_meta_data {
         ReplicaTransactionInfoVersions::V0_0_1(val) => {
-            let clone_of_val = val.clone(); // ASK AI -  i have cloned it because i think i remember that we have to return the value to the validator we need to just copy/clone it and return the value to the validator.
-            let val_txn_data = val.transaction;
             let val_meta_data = val.transaction_status_meta;
             let instructions = val.transaction.message().instructions();
             // ASK AI - for now i have only made ttxn summary for instructions length == 1 and also i am unware that if the length of the instrcutions are even more than two
-            let program_index_in_instrucitons = instructions[0].program_id_index;
             let message_type = match val.transaction.message() {
                 SanitizedMessage::Legacy(_) => "Legacy".to_string(),
                 SanitizedMessage::V0(_) => "V0".to_string(),
                 SanitizedMessage::V1(_) => "V1".to_string(),
             };
 
-            // let status = val.transaction_status_meta.status.is_err();
-
+            let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
+            let mut program_address: Vec<Address> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
+            
+            for val in instructions.to_vec() {
+                accounts_involved_in_instruction.push(val.accounts);
+                program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
+            };
+            
             let txn_summary = TransactionSummary{
                 SLOT: slot,
                 BANK_ID: bank_id,
@@ -224,30 +201,36 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 MESSAGE_TYPE: message_type,
-                INSTRUCTION_COUNT: instructions.len(),
-                PROGRAM_ADDRESS: val.transaction.message().account_keys()[program_index_in_instrucitons as usize],
-                ACCOUNTS_INVOLVED: val.transaction.message().account_keys().iter().copied().collect(),
-                EXECUTION_STATUS: val_meta_data.status.is_err(),
+                INSTRUCTIONS: instructions.to_vec(),
+                PROGRAM_ADDRESS: program_address,
+                ACCOUNTS_INVOLVED: accounts_involved_in_txn,
+                ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: accounts_involved_in_instruction,
+                EXECUTION_STATUS: val_meta_data.status.is_ok(),
                 FEE_IN_LAMPORTS: val_meta_data.fee,
-                COMPUTE_UNITS: val_meta_data.compute_units_consumed.unwrap_or_default(),
+                COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
 
             println!("TXN SUMMARY V1 {:#?}" , txn_summary);
         },
         ReplicaTransactionInfoVersions::V0_0_2(val) => {
-            let clone_of_val = val.clone(); // ASK AI -  i have cloned it because i think i remember that we have to return the value to the validator we need to just copy/clone it and return the value to the validator.
-            let val_txn_data = val.transaction;
             let val_meta_data = val.transaction_status_meta;
             let instructions = val.transaction.message().instructions();
             // ASK AI - for now i have only made ttxn summary for instructions length == 1 and also i am unware that if the length of the instrcutions are even more than two
-            let program_index_in_instrucitons = instructions[0].program_id_index;
             let message_type = match val.transaction.message() {
                 SanitizedMessage::Legacy(_) => "Legacy".to_string(),
                 SanitizedMessage::V0(_) => "V0".to_string(),
                 SanitizedMessage::V1(_) => "V1".to_string(),
             };
+            
+            let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
+            let mut program_address: Vec<Address> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
 
-            // let status = val.transaction_status_meta.status.is_err();
+            for val in instructions.to_vec() {
+                accounts_involved_in_instruction.push(val.accounts);
+                program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
+            };
+
 
             let txn_summary = TransactionSummary{
                 SLOT: slot,
@@ -256,22 +239,21 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 MESSAGE_TYPE: message_type,
-                INSTRUCTION_COUNT: instructions.len(),
-                PROGRAM_ADDRESS: val.transaction.message().account_keys()[program_index_in_instrucitons as usize],
-                ACCOUNTS_INVOLVED: val.transaction.message().account_keys().iter().copied().collect(),
-                EXECUTION_STATUS: val_meta_data.status.is_err(),
+                INSTRUCTIONS: instructions.to_vec(),
+                PROGRAM_ADDRESS: program_address,
+                ACCOUNTS_INVOLVED: accounts_involved_in_txn,
+                ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: accounts_involved_in_instruction,
+                EXECUTION_STATUS: val_meta_data.status.is_ok(),
                 FEE_IN_LAMPORTS: val_meta_data.fee,
-                COMPUTE_UNITS: val_meta_data.compute_units_consumed.unwrap_or_default(),
+                COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
             println!("TXN SUMMARY V2 {:#?}" , txn_summary);
         },
         ReplicaTransactionInfoVersions::V0_0_3(val) => {
-            let clone_of_val = val.clone(); // ASK AI -  i have cloned it because i think i remember that we have to return the value to the validator we need to just copy/clone it and return the value to the validator.
             let val_txn_data = &val.transaction.message;
             let val_meta_data = val.transaction_status_meta;
             let instructions = val.transaction.message.instructions();
             // ASK AI - for now i have only made ttxn summary for instructions length == 1 and also i am unware that if the length of the instrcutions are even more than two
-            let program_index_in_instrucitons = instructions[0].program_id_index;
             let message_type = match val.transaction.message {
                 VersionedMessage::Legacy(_) => "Legacy".to_string(),
                 VersionedMessage::V0(_) => "V0".to_string(),
@@ -284,6 +266,14 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 VersionedMessage::V1(val) => &val.account_keys
             };
 
+            let mut program_address: Vec<Address> = Vec::new();
+            let mut accounts_involved_in_instruction: Vec<Vec<u8>> = Vec::new();
+            
+            for val in instructions.to_vec() {
+                accounts_involved_in_instruction.push(val.accounts);
+                program_address.push(accounts_involved_in_txn[val.program_id_index as usize]);
+            };
+            
             let txn_summary = TransactionSummary{
                 SLOT: slot,
                 BANK_ID: bank_id,
@@ -291,16 +281,16 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 MESSAGE_TYPE: message_type,
-                INSTRUCTION_COUNT: instructions.len(),
-                PROGRAM_ADDRESS: accounts_involved_in_txn[program_index_in_instrucitons as usize],
+                INSTRUCTIONS: instructions.to_vec(),
+                PROGRAM_ADDRESS: program_address,
                 ACCOUNTS_INVOLVED: accounts_involved_in_txn.to_vec(),
-                EXECUTION_STATUS: val_meta_data.status.is_err(),
+                ACCOUNTS_INVOLVED_IN_INSTRUCTIONS: accounts_involved_in_instruction,
+                EXECUTION_STATUS: val_meta_data.status.is_ok(),
                 FEE_IN_LAMPORTS: val_meta_data.fee,
-                COMPUTE_UNITS: val_meta_data.compute_units_consumed.unwrap_or_default(),
+                COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
             println!("TXN SUMMARY V3 {:#?}" , txn_summary);
-        },
-        // ReplicaTransactionInfoVersions::V0_0_2()
+        }
     }
 }
    
