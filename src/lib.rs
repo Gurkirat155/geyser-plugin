@@ -18,6 +18,7 @@ pub struct GeyserStreamPlugin;
 
 #[derive(Debug)]
 pub struct InstructionSummary {
+    instruction_index: usize,
     instructions: CompiledInstruction,
     program_id: Address,
     accounts_involved_in_instruction: Vec<Address>,
@@ -28,7 +29,7 @@ pub struct TransactionSummary {
     SLOT: u64,
     BANK_ID: u64,
     SIGNATURE: Signature,
-    INDEX: usize,
+    INDEX: Option<usize>,
     IS_VOTE: bool,
     MESSAGE_TYPE: String,
     ACCOUNT_KEYS: Vec<Address>,
@@ -164,7 +165,8 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
             let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
 
             let mut all_instructions_summary: Vec<InstructionSummary> = Vec::new();
-            
+            let mut instruction_index_counting = 0;
+
             for val in instructions.iter() {
                 let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
                 for account_index in &val.accounts {
@@ -172,16 +174,18 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 }
 
                 all_instructions_summary.push(InstructionSummary{
+                    instruction_index: instruction_index_counting,
                     instructions: val.clone(),
                     program_id: accounts_involved_in_txn[val.program_id_index as usize],
                     accounts_involved_in_instruction: accounts_in_single_instruction
                 });
+                instruction_index_counting += 1;
             };
             
             let txn_summary = TransactionSummary{
                 SLOT: slot,
                 BANK_ID: bank_id,
-                INDEX: 0,
+                INDEX: None,
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 ACCOUNT_KEYS: accounts_involved_in_txn,
@@ -207,6 +211,7 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
             let accounts_involved_in_txn: Vec<Address> = val.transaction.message().account_keys().iter().copied().collect();
 
             let mut all_instructions_summary : Vec<InstructionSummary> = Vec::new();
+            let mut instruction_index_counting = 0;
 
             for val in instructions.iter() {
                 let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
@@ -215,17 +220,19 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 }
 
                 all_instructions_summary.push(InstructionSummary {
+                    instruction_index: instruction_index_counting,
                     instructions: val.clone(), 
                     program_id: accounts_involved_in_txn[val.program_id_index as usize], 
                     accounts_involved_in_instruction:  accounts_in_single_instruction
                 });
+                instruction_index_counting += 1;
             };
 
 
             let txn_summary = TransactionSummary{
                 SLOT: slot,
                 BANK_ID: bank_id,
-                INDEX: val.index,
+                INDEX: Some(val.index),
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 MESSAGE_TYPE: message_type,
@@ -249,12 +256,23 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
             };
 
             let accounts_involved_in_txn = match val_txn_data {
-                VersionedMessage::Legacy(val) => &val.account_keys ,
-                VersionedMessage::V0(val) => &val.account_keys,
-                VersionedMessage::V1(val) => &val.account_keys
+                VersionedMessage::Legacy(val) => val.account_keys.clone() ,
+                VersionedMessage::V0(val) => {
+                    let mut alt_account_keys = val.account_keys.clone();
+                    alt_account_keys.extend(
+                        val_meta_data.loaded_addresses.writable.iter().copied()
+                    );
+                    alt_account_keys.extend(
+                        val_meta_data.loaded_addresses.readonly.iter().copied()
+                    );
+
+                    alt_account_keys
+                },
+                VersionedMessage::V1(val) => val.account_keys.clone()
             };
 
             let mut all_instructions_summary: Vec<InstructionSummary> = Vec::new();
+            let mut instruction_index_counting = 0;
             
             for val in instructions.iter() {
                 let mut accounts_in_single_instruction: Vec<Address> = Vec::new();
@@ -262,16 +280,18 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                     accounts_in_single_instruction.push(accounts_involved_in_txn[*account_index as usize]);
                 }
                 all_instructions_summary.push(InstructionSummary{
+                    instruction_index: instruction_index_counting,
                     instructions: val.clone(),
                     program_id: accounts_involved_in_txn[val.program_id_index as usize],
                     accounts_involved_in_instruction: accounts_in_single_instruction
                 });
+                instruction_index_counting += 1;
             };
             
             let txn_summary = TransactionSummary{
                 SLOT: slot,
                 BANK_ID: bank_id,
-                INDEX: val.index,
+                INDEX: Some(val.index),
                 SIGNATURE: *val.signature,
                 IS_VOTE: val.is_vote,
                 MESSAGE_TYPE: message_type,
