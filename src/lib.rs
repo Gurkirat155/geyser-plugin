@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use agave_geyser_plugin_interface::geyser_plugin_interface::{GeyserPlugin,Result as PluginResult, ReplicaAccountInfoVersions, ReplicaTransactionInfoVersions};
 
 use solana_transaction_status::{ TransactionStatusMeta};
@@ -76,11 +78,10 @@ impl GeyserPlugin for GeyserStreamPlugin {
         bank_id: BankId,
     ) -> PluginResult<()>
     {
-
+        println!("UPDATE ACCOUNT FOR BANK");
         let log_account_details = |slot: u64, bankid: u64, pubkey: Address, owner: Address, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version:u64, transaction_signature: Option<Signature>| {
             println!("ACCOUNT VERSION slot:{}, bank id: {}, pubkey:{} owner: {}, lamports: {}, data: {:#?}, executable: {}, rent_epoch: {}, write_version: {}, transaction_signature: {:#?}", slot, bankid, pubkey, owner, lamports, data, executable, rent_epoch, write_version, transaction_signature);
         };
-        println!("UPDATE ACCOUNT FOR BANK");
 
         match account {
             ReplicaAccountInfoVersions::V0_0_1(val) => {
@@ -90,7 +91,6 @@ impl GeyserPlugin for GeyserStreamPlugin {
                 set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, val.txn_signature.copied());
             },
             ReplicaAccountInfoVersions::V0_0_3(val) => {
-                // println!("Val in Account version {:#?}",val);
                 set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
             }
         }
@@ -120,12 +120,9 @@ impl GeyserPlugin for GeyserStreamPlugin {
             ReplicaTransactionInfoVersions::V0_0_3(val) => {
                 set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_3(val));
             },
-
         }
         Ok(())
     }
-
-    
 }
 
 
@@ -289,10 +286,50 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
     txn_summary
 }
 
-
-fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version: u64, transaction_signature: Option<Signature>) {
-
+fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version: u64, transaction_signature: Option<Signature>) ->  AccountSummary{
+    let pubkey_address_conversion_from_string = Address::from_str(&pubkey).expect("Invalid pubkey address");
+    let owner_address_conversion_from_string = Address::from_str(&owner).expect("Invalid owner address");
     
+    let account_summary = AccountSummary{
+        slot,
+        bank_id,
+        pubkey: pubkey_address_conversion_from_string,
+        owner: owner_address_conversion_from_string,
+        lamports,
+        data,
+        executable,
+        rent_epoch,
+        write_version,
+        transaction_signature
+    };
+    println!(
+        "ACCOUNT SUMMARY:
+        Slot: {}
+        Bank ID: {}
+        Pubkey: {}
+        Owner: {}
+        Lamports: {}
+        Data Length: {}
+        Data (first 16 bytes): {:02x?}
+        Executable: {}
+        Rent Epoch: {}
+        Write Version: {}
+        Transaction Signature: {:?}",
+        account_summary.slot,
+        account_summary.bank_id,
+        account_summary.pubkey,
+        account_summary.owner,
+        account_summary.lamports,
+        account_summary.data.len(),
+        &account_summary.data[
+            ..account_summary.data.len().min(16)
+        ],
+        account_summary.executable,
+        account_summary.rent_epoch,
+        account_summary.write_version,
+        account_summary.transaction_signature,
+    );
+    account_summary
 }
    
 
