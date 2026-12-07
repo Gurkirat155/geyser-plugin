@@ -14,7 +14,7 @@ use solana_message::{
         VersionedMessage,
         compiled_instruction::CompiledInstruction
 };
-// solana_message::compiled_instruction::CompiledInstruction
+
 #[derive(Debug)]
 pub struct GeyserStreamPlugin;
 
@@ -55,6 +55,12 @@ pub struct TransactionSummary {
     COMPUTE_UNITS: Option<u64>
 }
 
+#[derive(Debug)]
+pub enum PluginEvent{
+    Account(AccountSummary),
+    Transaction(TransactionSummary)
+}
+
 impl GeyserPlugin for GeyserStreamPlugin {
     
     fn name(&self) -> &'static str {
@@ -79,21 +85,26 @@ impl GeyserPlugin for GeyserStreamPlugin {
     ) -> PluginResult<()>
     {
         println!("UPDATE ACCOUNT FOR BANK");
-        let log_account_details = |slot: u64, bankid: u64, pubkey: Address, owner: Address, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version:u64, transaction_signature: Option<Signature>| {
-            println!("ACCOUNT VERSION slot:{}, bank id: {}, pubkey:{} owner: {}, lamports: {}, data: {:#?}, executable: {}, rent_epoch: {}, write_version: {}, transaction_signature: {:#?}", slot, bankid, pubkey, owner, lamports, data, executable, rent_epoch, write_version, transaction_signature);
-        };
+        // let log_account_details = |slot: u64, bankid: u64, pubkey: Address, owner: Address, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version:u64, transaction_signature: Option<Signature>| {
+        //     println!("ACCOUNT VERSION slot:{}, bank id: {}, pubkey:{} owner: {}, lamports: {}, data: {:#?}, executable: {}, rent_epoch: {}, write_version: {}, transaction_signature: {:#?}", slot, bankid, pubkey, owner, lamports, data, executable, rent_epoch, write_version, transaction_signature);
+        // };
 
-        match account {
+        let event = match account {
             ReplicaAccountInfoVersions::V0_0_1(val) => {
-                set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
+                let account_summary = set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
+                PluginEvent::Account(account_summary)
             },
             ReplicaAccountInfoVersions::V0_0_2(val) => {
-                set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, val.txn_signature.copied());
+                let account_summary = set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, val.txn_signature.copied());
+                PluginEvent::Account(account_summary)
             },
             ReplicaAccountInfoVersions::V0_0_3(val) => {
-                set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
+                let account_summary = set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
+                PluginEvent::Account(account_summary)
             }
-        }
+        };
+
+        println!("{:?}", event);
         Ok(())
     }
 
@@ -104,23 +115,27 @@ impl GeyserPlugin for GeyserStreamPlugin {
         bank_id: BankId,
     ) -> PluginResult<()>
     {
-        // We'll use if let and understand how it works 
         println!("NOTIFY TXN FOR BANK");
-        let log_details = | version: &str, signature: &Signature , is_vote: bool, transaction:    Option<&SanitizedTransaction_Transaction>, transaction_v3 : Option<&VersionedTransaction> ,transaction_status_meta: &TransactionStatusMeta  , index: Option<usize>| {
-            println!("TRANSACTION VERSION {version}, SIGNATURE : {signature}, IS VOTE : {is_vote}, TRANSACTION : {transaction:#?}, TRANSACTION_V3 : {transaction_v3:#?}, TRANSACTION STATUS META: {transaction_status_meta:#?}, INDEX : {index:?}");
-        };
 
-        match transaction {
+        // let log_details = | version: &str, signature: &Signature , is_vote: bool, transaction:    Option<&SanitizedTransaction_Transaction>, transaction_v3 : Option<&VersionedTransaction> ,transaction_status_meta: &TransactionStatusMeta  , index: Option<usize>| {
+        //     println!("TRANSACTION VERSION {version}, SIGNATURE : {signature}, IS VOTE : {is_vote}, TRANSACTION : {transaction:#?}, TRANSACTION_V3 : {transaction_v3:#?}, TRANSACTION STATUS META: {transaction_status_meta:#?}, INDEX : {index:?}");
+        // };
+
+        let event = match transaction {
             ReplicaTransactionInfoVersions::V0_0_1(val) => {
-                set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_1(val));
+               let transaction_summary = set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_1(val));
+               PluginEvent::Transaction(transaction_summary)
             },
             ReplicaTransactionInfoVersions::V0_0_2(val) => { 
-                set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_2(val));
+                let transaction_summary = set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_2(val));
+                PluginEvent::Transaction(transaction_summary)
             },
             ReplicaTransactionInfoVersions::V0_0_3(val) => {
-                set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_3(val));
+                let transaction_summary = set_transaction_summary(slot, bank_id, ReplicaTransactionInfoVersions::V0_0_3(val));
+                PluginEvent::Transaction(transaction_summary)
             },
-        }
+        };
+        println!("{:?}", event);
         Ok(())
     }
 }
@@ -174,7 +189,7 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
 
-            println!("TXN SUMMARY V1 {:#?}" , txn_summary);
+            // println!("TXN SUMMARY V1 {:#?}" , txn_summary);
         },
         ReplicaTransactionInfoVersions::V0_0_2(val) => {
             let val_meta_data = val.transaction_status_meta;
@@ -220,7 +235,7 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 FEE_IN_LAMPORTS: val_meta_data.fee,
                 COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
-            println!("TXN SUMMARY V2 {:#?}" , txn_summary);
+            // println!("TXN SUMMARY V2 {:#?}" , txn_summary);
         },
         ReplicaTransactionInfoVersions::V0_0_3(val) => {
             let val_txn_data = &val.transaction.message;
@@ -279,7 +294,7 @@ fn set_transaction_summary(slot: u64, bank_id: u64, txn_meta_data: ReplicaTransa
                 FEE_IN_LAMPORTS: val_meta_data.fee,
                 COMPUTE_UNITS: val_meta_data.compute_units_consumed,
             };
-            println!("TXN SUMMARY V3 {:#?}" , txn_summary);
+            // println!("TXN SUMMARY V3 {:#?}" , txn_summary);
 
         }
     }
@@ -302,33 +317,33 @@ fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, l
         write_version,
         transaction_signature
     };
-    println!(
-        "ACCOUNT SUMMARY:
-        Slot: {}
-        Bank ID: {}
-        Pubkey: {}
-        Owner: {}
-        Lamports: {}
-        Data Length: {}
-        Data (first 16 bytes): {:02x?}
-        Executable: {}
-        Rent Epoch: {}
-        Write Version: {}
-        Transaction Signature: {:?}",
-        account_summary.slot,
-        account_summary.bank_id,
-        account_summary.pubkey,
-        account_summary.owner,
-        account_summary.lamports,
-        account_summary.data.len(),
-        &account_summary.data[
-            ..account_summary.data.len().min(16)
-        ],
-        account_summary.executable,
-        account_summary.rent_epoch,
-        account_summary.write_version,
-        account_summary.transaction_signature,
-    );
+    // println!(
+    //     "ACCOUNT SUMMARY:
+    //     Slot: {}
+    //     Bank ID: {}
+    //     Pubkey: {}
+    //     Owner: {}
+    //     Lamports: {}
+    //     Data Length: {}
+    //     Data (first 16 bytes): {:02x?}
+    //     Executable: {}
+    //     Rent Epoch: {}
+    //     Write Version: {}
+    //     Transaction Signature: {:?}",
+    //     account_summary.slot,
+    //     account_summary.bank_id,
+    //     account_summary.pubkey,
+    //     account_summary.owner,
+    //     account_summary.lamports,
+    //     account_summary.data.len(),
+    //     &account_summary.data[
+    //         ..account_summary.data.len().min(16)
+    //     ],
+    //     account_summary.executable,
+    //     account_summary.rent_epoch,
+    //     account_summary.write_version,
+    //     account_summary.transaction_signature,
+    // );
     account_summary
 }
    
