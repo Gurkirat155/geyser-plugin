@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
 
 use agave_geyser_plugin_interface::geyser_plugin_interface::{GeyserPlugin,Result as PluginResult, ReplicaAccountInfoVersions, ReplicaTransactionInfoVersions};
 
@@ -16,7 +16,10 @@ use solana_message::{
 };
 
 #[derive(Debug)]
-pub struct GeyserStreamPlugin;
+pub struct GeyserStreamPlugin {
+    event_sender: Option<SyncSender<PluginEvent>>,
+    worker_handle: Option<JoinHandle<()>>
+}
 
 #[derive(Debug)]
 pub struct AccountSummary {
@@ -61,15 +64,29 @@ pub enum PluginEvent{
     Transaction(TransactionSummary)
 }
 
+impl GeyserStreamPlugin {
+    fn new() -> Self {
+        Self {
+            event_sender: None,
+            worker_handle: None
+        }
+    }
+}
+
 impl GeyserPlugin for GeyserStreamPlugin {
     
     fn name(&self) -> &'static str {
-        // println!("geyser-stream-plugin");
         "geyser-stream-plugin"
     }
 
     fn on_load(&mut self, _config_file: &str, _is_reload: bool) -> PluginResult<()>{
         println!("On load function called by the agave validator and this is the config file {} and is_reload {}", _config_file, _is_reload );
+        let (event_sender, event_receiver) = mpsc::sync_channel::<PluginEvent>(1000);
+        self.event_sender = Some(event_sender);
+        let handle = thread::spawn(move || {
+            event_receiver_function(event_receiver);
+        });
+        self.worker_handle = Some(handle);
         Ok(())
     }
 
@@ -88,7 +105,6 @@ impl GeyserPlugin for GeyserStreamPlugin {
         // let log_account_details = |slot: u64, bankid: u64, pubkey: Address, owner: Address, lamports: u64, data: Vec<u8>, executable: bool, rent_epoch: u64, write_version:u64, transaction_signature: Option<Signature>| {
         //     println!("ACCOUNT VERSION slot:{}, bank id: {}, pubkey:{} owner: {}, lamports: {}, data: {:#?}, executable: {}, rent_epoch: {}, write_version: {}, transaction_signature: {:#?}", slot, bankid, pubkey, owner, lamports, data, executable, rent_epoch, write_version, transaction_signature);
         // };
-
         let event = match account {
             ReplicaAccountInfoVersions::V0_0_1(val) => {
                 let account_summary = set_account_summary(slot, bank_id, bs58::encode(val.pubkey).into_string(), bs58::encode(val.owner).into_string(), val.lamports, val.data.to_vec(), val.executable, val.rent_epoch, val.write_version, None);
@@ -104,7 +120,24 @@ impl GeyserPlugin for GeyserStreamPlugin {
             }
         };
 
-        println!("{:?}", event);
+        // println!("{:?}", event);
+        // if let Some(event_sender) = &self.event_sender {
+        //     if let Err(e) = event_sender.try_send(event) {
+        //         eprintln!("Failed to send ACCOUNT event: {e}");
+        //     }
+        // }
+
+        match &self.event_sender {
+            Some(event_sender) => {
+                match event_sender.try_send(event){
+                    Ok(_) => println!("ACCOUNT EVENT sent to worker thread"),
+                    Err(TrySendError::Full(_)) => eprintln!("ACCOUNT EVENT NOT sent to worker thread because buffer is full"),
+                    Err(TrySendError::Disconnected(_)) => eprintln!("ACCOUNT EVENT NOT sent to worker thread because receiver disconneted")
+                }
+            },
+            None => {eprintln!("ACCOUNT event sender is not initialized");}
+        };
+        
         Ok(())
     }
 
@@ -135,8 +168,42 @@ impl GeyserPlugin for GeyserStreamPlugin {
                 PluginEvent::Transaction(transaction_summary)
             },
         };
-        println!("{:?}", event);
+        // println!("{:?}", event);
+        // if let Some(event_sender) = &self.event_sender {
+        //     if let Err(e) =  event_sender.try_send(event){
+        //         eprintln!("Failed to send TRANSACTION event: {e}");
+        //     }
+        // }
+        match &self.event_sender {
+            Some(event_sender) => {
+                match event_sender.try_send(event){
+                    Ok(_) => println!("TRANSACTION EVENT sent to worker thread"),
+                    Err(TrySendError::Full(_)) => eprintln!("TRANSACTION EVENT NOT sent to worker thread because buffer is full"),
+                    Err(TrySendError::Disconnected(_)) => eprintln!("TRANSACTION EVENT NOT sent to worker thread because receiver disconneted")
+                }
+            },
+            None => {eprintln!("TRANSACTION event sender is not initialized");}
+        };
         Ok(())
+    }
+
+    fn on_unload(&mut self) { 
+        println!("ON UNLOAD TRAIT FUNCTION CALLED");
+
+        drop(self.event_sender.take());
+
+        println!("Event sender dropped. Waiting for worker...");
+
+        match self.worker_handle.take() {
+            Some(worker_handle) => {
+                match worker_handle.join() {
+                    Ok(()) => println!("Worker thread exited successfully"),
+                    Err(_) => eprintln!("Worker thread panicked"),
+                }
+            },
+            None => println!("No worker handle found")
+        }
+        println!("GEYSER PLUGIN CLOSED");
     }
 }
 
@@ -347,10 +414,24 @@ fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, l
     account_summary
 }
    
+fn event_receiver_function(event_receiver: Receiver<PluginEvent>) {
+    while let Ok(event_payload) = event_receiver.recv() {
+        match event_payload {
+            PluginEvent::Account(_account_summary) => {
+                // println!("ACCOUNT SUMMARY IN WORKER THREAD {:#?}", account_summary)
+                println!("ACCOUNT SUMMARY IN WORKER THREAD");
+            },
+            PluginEvent::Transaction(transaction_summary) => { 
+                println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary)
+            }
+        }
+    }
+    println!("INGESTION WORKER SHUTTING DOWN");
+}
 
 #[unsafe(no_mangle)]
 pub unsafe fn _create_plugin() -> *mut dyn GeyserPlugin  {
-    let plugin  = Box::new(GeyserStreamPlugin);
+    let plugin  = Box::new(GeyserStreamPlugin::new());
 
     let raw_plugin = Box::into_raw(plugin);
     raw_plugin
