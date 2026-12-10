@@ -1,4 +1,4 @@
-use std::{str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
+use std::{fmt::write, fs::{self, File}, io::{BufWriter, Write}, str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
 
 use agave_geyser_plugin_interface::geyser_plugin_interface::{GeyserPlugin,Result as PluginResult, ReplicaAccountInfoVersions, ReplicaTransactionInfoVersions};
 
@@ -14,6 +14,8 @@ use solana_message::{
         VersionedMessage,
         compiled_instruction::CompiledInstruction
 };
+use serde::{Serialize};
+use serde_json::{Result, to_string_pretty, to_string};
 
 #[derive(Debug)]
 pub struct GeyserStreamPlugin {
@@ -21,7 +23,7 @@ pub struct GeyserStreamPlugin {
     worker_handle: Option<JoinHandle<()>>
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Debug)]
 pub struct AccountSummary {
     slot: u64,
     bank_id: u64,
@@ -35,7 +37,7 @@ pub struct AccountSummary {
     transaction_signature: Option<Signature>,
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Debug)]
 pub struct InstructionSummary {
     instruction_index: usize,
     instructions: CompiledInstruction,
@@ -43,7 +45,7 @@ pub struct InstructionSummary {
     accounts_involved_in_instruction: Vec<Address>,
 }
 
- #[derive(Debug)]
+ #[derive(Serialize, Debug)]
 pub struct TransactionSummary {
     SLOT: u64,
     BANK_ID: u64,
@@ -415,16 +417,51 @@ fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, l
 }
    
 fn event_receiver_function(event_receiver: Receiver<PluginEvent>) {
+
+    let account_file = File::create("accounts_data.jsonl").expect("account data file not created");
+    let txn_file = File::create("txn_data.jsonl").expect("txn data file not created");
+
+    let mut account_writer = BufWriter::new(account_file);
+    let mut txn_writer = BufWriter::new(txn_file);
+
     while let Ok(event_payload) = event_receiver.recv() {
         match event_payload {
-            PluginEvent::Account(_account_summary) => {
+            PluginEvent::Account(account_summary) => {
                 // println!("ACCOUNT SUMMARY IN WORKER THREAD {:#?}", account_summary)
                 println!("ACCOUNT SUMMARY IN WORKER THREAD");
+                let account_data = match to_string(&account_summary) {
+                    Ok(val) => val,
+                    Err(e) => {
+                        eprintln!("The ACCOUNT data didn't convert {:#?}", e);
+                        continue;
+                    }
+                };
+                if let Err(e) = writeln!(account_writer, "{}", account_data) {
+                    eprintln!("Unable to to write account data on DISK {:#?}", e);
+                }
             },
             PluginEvent::Transaction(transaction_summary) => { 
-                println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary)
+                // println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary)
+                println!("TRANSACTION SUMMARY IN WORKER THREAD");
+                let txn_data = match to_string(&transaction_summary) {
+                    Ok(val) => val,
+                    Err(e) => {
+                        eprintln!("The TXN data didn't convert to json {:#?}", e);
+                        continue;
+                    }
+                };
+                if let Err(e) = writeln!(txn_writer, "{}", txn_data) {
+                    eprintln!("Unable to to write txn data on DISK {:#?}", e);
+                }
             }
         }
+    }
+
+    if let Err(e) = account_writer.flush() {
+        eprintln!("Failed to flush JSONL writer: {e}")
+    }
+    if let Err(e) = txn_writer.flush() {
+        eprintln!("Failed to flush JSONL writer: {e}")
     }
     println!("INGESTION WORKER SHUTTING DOWN");
 }
