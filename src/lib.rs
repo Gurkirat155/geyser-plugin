@@ -1,4 +1,4 @@
-use std::{fmt::write, fs::{self, File}, io::{BufWriter, Write}, str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
+use std::{fmt::Display, fs::{self, File}, io::{BufWriter, Write}, str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
 
 use agave_geyser_plugin_interface::geyser_plugin_interface::{GeyserPlugin,Result as PluginResult, ReplicaAccountInfoVersions, ReplicaTransactionInfoVersions};
 
@@ -14,8 +14,9 @@ use solana_message::{
         VersionedMessage,
         compiled_instruction::CompiledInstruction
 };
-use serde::{Serialize};
-use serde_json::{Result, to_string_pretty, to_string};
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use serde_json::{to_string_pretty, to_string};
+
 
 #[derive(Debug)]
 pub struct GeyserStreamPlugin {
@@ -27,13 +28,16 @@ pub struct GeyserStreamPlugin {
 pub struct AccountSummary {
     slot: u64,
     bank_id: u64,
+    #[serde(serialize_with = "serialize_display")]
     pubkey: Address,
+    #[serde(serialize_with = "serialize_display")]
     owner: Address,
     lamports: u64,
     data: Vec<u8>,
     executable: bool,
     rent_epoch: u64,
     write_version: u64,
+    #[serde(serialize_with = "serialize_display_option")]
     transaction_signature: Option<Signature>,
 }
 
@@ -41,7 +45,9 @@ pub struct AccountSummary {
 pub struct InstructionSummary {
     instruction_index: usize,
     instructions: CompiledInstruction,
+    #[serde(serialize_with = "serialize_display")]
     program_id: Address,
+    #[serde(serialize_with = "serialize_display_vec")]
     accounts_involved_in_instruction: Vec<Address>,
 }
 
@@ -49,10 +55,12 @@ pub struct InstructionSummary {
 pub struct TransactionSummary {
     SLOT: u64,
     BANK_ID: u64,
+    #[serde(serialize_with = "serialize_display")]
     SIGNATURE: Signature,
     INDEX: Option<usize>,
     IS_VOTE: bool,
     MESSAGE_TYPE: String,
+    #[serde(serialize_with = "serialize_display_vec")]
     ACCOUNT_KEYS: Vec<Address>,
     INSTRUCTIONS: Vec<InstructionSummary>,
     EXECUTION_STATUS: bool,
@@ -65,6 +73,31 @@ pub enum PluginEvent{
     Account(AccountSummary),
     Transaction(TransactionSummary)
 }
+
+fn serialize_display<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error> 
+where T:Display, S: Serializer {
+    serializer.collect_str(value)
+}
+
+fn serialize_display_vec<T, S>(values: &Vec<T>, serializer: S) -> Result<S::Ok, S::Error> 
+where T:Display, S:Serializer {
+    let mut seq = serializer.serialize_seq(Some(values.len()))?;
+
+    for value in values {
+        seq.serialize_element(&value.to_string())?;
+    }
+
+    seq.end()
+}
+
+fn serialize_display_option<T, S>(value: &Option<T>, serializer: S) -> Result<S::Ok, S::Error> 
+where T:Display, S:Serializer {
+    match value {
+        Some(val) => serializer.collect_str(val),
+        None => serializer.serialize_none()
+    }
+}
+
 
 impl GeyserStreamPlugin {
     fn new() -> Self {
@@ -122,13 +155,6 @@ impl GeyserPlugin for GeyserStreamPlugin {
             }
         };
 
-        // println!("{:?}", event);
-        // if let Some(event_sender) = &self.event_sender {
-        //     if let Err(e) = event_sender.try_send(event) {
-        //         eprintln!("Failed to send ACCOUNT event: {e}");
-        //     }
-        // }
-
         match &self.event_sender {
             Some(event_sender) => {
                 match event_sender.try_send(event){
@@ -170,12 +196,7 @@ impl GeyserPlugin for GeyserStreamPlugin {
                 PluginEvent::Transaction(transaction_summary)
             },
         };
-        // println!("{:?}", event);
-        // if let Some(event_sender) = &self.event_sender {
-        //     if let Err(e) =  event_sender.try_send(event){
-        //         eprintln!("Failed to send TRANSACTION event: {e}");
-        //     }
-        // }
+
         match &self.event_sender {
             Some(event_sender) => {
                 match event_sender.try_send(event){
@@ -441,10 +462,13 @@ fn event_receiver_function(event_receiver: Receiver<PluginEvent>) {
                 }
             },
             PluginEvent::Transaction(transaction_summary) => { 
-                // println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary)
-                println!("TRANSACTION SUMMARY IN WORKER THREAD");
+                println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary);
+                // println!("TRANSACTION SUMMARY IN WORKER THREAD");
                 let txn_data = match to_string(&transaction_summary) {
-                    Ok(val) => val,
+                    Ok(val) => {
+                        println!("THIS IS TXN SUMMARY AFTER CONVERSION {val}");
+                        val
+                    },
                     Err(e) => {
                         eprintln!("The TXN data didn't convert to json {:#?}", e);
                         continue;
