@@ -1,9 +1,11 @@
-use std::{fmt::Display, fs::{self, File}, io::{BufWriter, Write}, str::FromStr, sync::mpsc::{self, Receiver, SyncSender, TrySendError}, thread::{self, JoinHandle}};
+use std::{fmt::Display, fs::{self, File, OpenOptions}, io::{BufWriter, Write}, str::FromStr, sync::{mpsc::{self, Receiver, SyncSender, TrySendError}, {atomic::{AtomicU64, Ordering}, Arc}}, thread::{self, JoinHandle}};
 
 use agave_geyser_plugin_interface::geyser_plugin_interface::{GeyserPlugin,Result as PluginResult, ReplicaAccountInfoVersions, ReplicaTransactionInfoVersions};
 
-use solana_transaction_status::{ TransactionStatusMeta};
+// use solana_transaction_status::{ TransactionStatusMeta, option_serializer::OptionSerializer::Some};
 use solana_transaction::{sanitized::SanitizedTransaction as SanitizedTransaction_Transaction, versioned::VersionedTransaction};
+use crate::metrics::IngestionMetrics;
+
 use {solana_clock::{Slot, BankId}, solana_signature::Signature};
 use solana_address::Address;
 use solana_message::{
@@ -17,11 +19,13 @@ use solana_message::{
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{to_string_pretty, to_string};
 
+mod metrics;
 
 #[derive(Debug)]
 pub struct GeyserStreamPlugin {
     event_sender: Option<SyncSender<PluginEvent>>,
-    worker_handle: Option<JoinHandle<()>>
+    worker_handle: Option<JoinHandle<()>>,
+    ingestion_metrics: Option<Arc<IngestionMetrics>>
 }
 
 #[derive(Serialize, Debug)]
@@ -103,7 +107,8 @@ impl GeyserStreamPlugin {
     fn new() -> Self {
         Self {
             event_sender: None,
-            worker_handle: None
+            worker_handle: None,
+            ingestion_metrics: None
         }
     }
 }
@@ -116,10 +121,34 @@ impl GeyserPlugin for GeyserStreamPlugin {
 
     fn on_load(&mut self, _config_file: &str, _is_reload: bool) -> PluginResult<()>{
         println!("On load function called by the agave validator and this is the config file {} and is_reload {}", _config_file, _is_reload );
+        let ingestion_metrics_variable = Arc::new(IngestionMetrics {
+            account_events_sent: AtomicU64::new(0),
+            txn_events_sent: AtomicU64::new(0),
+            account_events_received_in_thread: AtomicU64::new(0),
+            txn_events_received_in_thread: AtomicU64::new(0),
+            account_events_serialized: AtomicU64::new(0),
+            txn_events_serialized: AtomicU64::new(0),
+            account_events_serialization_failures: AtomicU64::new(0),
+            txn_events_serialization_failures: AtomicU64::new(0),
+            account_events_accepted_by_writer: AtomicU64::new(0),
+            txn_events_accepted_by_writer: AtomicU64::new(0),
+            account_events_write_failures: AtomicU64::new(0),
+            txn_events_write_failures: AtomicU64::new(0),
+            account_events_flush_failures: AtomicU64::new(0),
+            txn_events_flush_failures: AtomicU64::new(0),
+            channel_disconnected: AtomicU64::new(0),
+            queue_full_account_drops: AtomicU64::new(0),
+            queue_full_txn_drops: AtomicU64::new(0),
+        });
+
+        let clone_ingestion_metrics = Arc::clone(&ingestion_metrics_variable);
         let (event_sender, event_receiver) = mpsc::sync_channel::<PluginEvent>(1000);
+        
+        self.ingestion_metrics = Some(ingestion_metrics_variable);
         self.event_sender = Some(event_sender);
+        
         let handle = thread::spawn(move || {
-            event_receiver_function(event_receiver);
+            event_receiver_function(event_receiver, clone_ingestion_metrics);
         });
         self.worker_handle = Some(handle);
         Ok(())
@@ -158,9 +187,33 @@ impl GeyserPlugin for GeyserStreamPlugin {
         match &self.event_sender {
             Some(event_sender) => {
                 match event_sender.try_send(event){
-                    Ok(_) => println!("ACCOUNT EVENT sent to worker thread"),
-                    Err(TrySendError::Full(_)) => eprintln!("ACCOUNT EVENT NOT sent to worker thread because buffer is full"),
-                    Err(TrySendError::Disconnected(_)) => eprintln!("ACCOUNT EVENT NOT sent to worker thread because receiver disconneted")
+                    Ok(_) => {
+                        println!("ACCOUNT EVENT sent to worker thread");
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.account_events_sent.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament ACCOUNT EVENT  in INGESTION METRICS")}
+                        }
+                    },
+                    Err(TrySendError::Full(_)) => {
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.queue_full_account_drops.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament queue full drop INGESTION METRICS in ACCOUNT EVENT")}
+                        }
+                        eprintln!("ACCOUNT EVENT NOT sent to worker thread because buffer is full");
+                    },
+                    Err(TrySendError::Disconnected(_)) => {
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.account_events_flush_failures.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament diconnected channel INGESTION METRICS in ACCOUNT EVENT")}
+                        }
+                        eprintln!("ACCOUNT EVENT NOT sent to worker thread because receiver disconneted");
+                    }
                 }
             },
             None => {eprintln!("ACCOUNT event sender is not initialized");}
@@ -200,9 +253,33 @@ impl GeyserPlugin for GeyserStreamPlugin {
         match &self.event_sender {
             Some(event_sender) => {
                 match event_sender.try_send(event){
-                    Ok(_) => println!("TRANSACTION EVENT sent to worker thread"),
-                    Err(TrySendError::Full(_)) => eprintln!("TRANSACTION EVENT NOT sent to worker thread because buffer is full"),
-                    Err(TrySendError::Disconnected(_)) => eprintln!("TRANSACTION EVENT NOT sent to worker thread because receiver disconneted")
+                    Ok(_) => {
+                        println!("TRANSACTION EVENT sent to worker thread");
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.txn_events_sent.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament TXN EVENT  in INGESTION METRICS")}
+                        }
+                    },
+                    Err(TrySendError::Full(_)) => {
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.queue_full_txn_drops.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament queue full drop INGESTION METRICS in TXN EVENT")}
+                        }
+                        eprintln!("TRANSACTION EVENT NOT sent to worker thread because buffer is full");
+                    },
+                    Err(TrySendError::Disconnected(_)) => {
+                        match &self.ingestion_metrics {
+                            Some(val) => {
+                                val.txn_events_flush_failures.fetch_add(1, Ordering::Relaxed);
+                            },
+                            None => {eprintln!("unable to increament diconnected channel INGESTION METRICS in TXN EVENT")}
+                        }
+                        eprintln!("TRANSACTION EVENT NOT sent to worker thread because receiver disconneted");
+                    }
                 }
             },
             None => {eprintln!("TRANSACTION event sender is not initialized");}
@@ -212,8 +289,10 @@ impl GeyserPlugin for GeyserStreamPlugin {
 
     fn on_unload(&mut self) { 
         println!("ON UNLOAD TRAIT FUNCTION CALLED");
+        // println!("INGESTION METRICS DATA {:#?}", self.ingestion_metrics);
 
         drop(self.event_sender.take());
+        // drop(self.ingestion_metrics.take());
 
         println!("Event sender dropped. Waiting for worker...");
 
@@ -226,6 +305,13 @@ impl GeyserPlugin for GeyserStreamPlugin {
             },
             None => println!("No worker handle found")
         }
+
+        if let Some(metrics) = self.ingestion_metrics.as_ref() {
+            metrics.print_report();
+        }
+
+        drop(self.ingestion_metrics.take());
+
         println!("GEYSER PLUGIN CLOSED");
     }
 }
@@ -437,55 +523,98 @@ fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, l
     account_summary
 }
    
-fn event_receiver_function(event_receiver: Receiver<PluginEvent>) {
+fn event_receiver_function(event_receiver: Receiver<PluginEvent>, ingestion_metrics: Arc<IngestionMetrics>) {
 
-    let account_file = File::create("accounts_data.jsonl").expect("account data file not created");
-    let txn_file = File::create("txn_data.jsonl").expect("txn data file not created");
+    let account_file = OpenOptions::new().create(true).append(true).open("accounts_data.jsonl").expect("account data file not created");
+    let txn_file = OpenOptions::new().create(true).append(true).open("txn_data.jsonl").expect("txn data file not created");
 
     let mut account_writer = BufWriter::new(account_file);
     let mut txn_writer = BufWriter::new(txn_file);
 
-    while let Ok(event_payload) = event_receiver.recv() {
-        match event_payload {
-            PluginEvent::Account(account_summary) => {
-                // println!("ACCOUNT SUMMARY IN WORKER THREAD {:#?}", account_summary)
-                println!("ACCOUNT SUMMARY IN WORKER THREAD");
-                let account_data = match to_string(&account_summary) {
-                    Ok(val) => val,
-                    Err(e) => {
-                        eprintln!("The ACCOUNT data didn't convert {:#?}", e);
-                        continue;
+    loop { 
+        match event_receiver.recv() {
+            Ok(event_payload) =>{
+                match event_payload {
+                    PluginEvent::Account(account_summary) => {
+                        // println!("ACCOUNT SUMMARY IN WORKER THREAD {:#?}", account_summary)
+                        println!("ACCOUNT SUMMARY IN WORKER THREAD");
+                        ingestion_metrics.account_events_received_in_thread.fetch_add(1, Ordering::Relaxed);
+                        let account_data = match to_string(&account_summary) {
+                            Ok(val) => {
+                                ingestion_metrics.account_events_serialized.fetch_add(1, Ordering::Relaxed);
+                                val
+                            },
+                            Err(e) => {
+                                eprintln!("The ACCOUNT data didn't convert {:#?}", e);
+                                ingestion_metrics.account_events_serialization_failures.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                        };
+                        // if let Err(e) = writeln!(account_writer, "{}", account_data) {
+                        //     eprintln!("Unable to to write account data on DISK {:#?}", e);
+                        //     break;
+                        // }
+
+                        match writeln!(account_writer, "{}", account_data) {
+                            Ok(_) => {
+                                ingestion_metrics.account_events_accepted_by_writer.fetch_add(1, Ordering::Relaxed);
+                            },
+                            Err(e) => {
+                                eprintln!("Unable to to write txn data on DISK {:#?}", e);
+                                ingestion_metrics.account_events_write_failures.fetch_add(1, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    },
+                    PluginEvent::Transaction(transaction_summary) => { 
+                        println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary);
+                        // println!("TRANSACTION SUMMARY IN WORKER THREAD");
+                        ingestion_metrics.txn_events_received_in_thread.fetch_add(1, Ordering::Relaxed);
+                        let txn_data = match to_string(&transaction_summary) {
+                            Ok(val) => {
+                                println!("THIS IS TXN SUMMARY AFTER CONVERSION {val}");
+                                ingestion_metrics.txn_events_serialized.fetch_add(1, Ordering::Relaxed);
+                                val
+                            },
+                            Err(e) => {
+                                eprintln!("The TXN data didn't convert to json {:#?}", e);
+                                ingestion_metrics.txn_events_serialization_failures.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                        };
+                        // if let Err(e) = writeln!(txn_writer, "{}", txn_data) {
+                        //     eprintln!("Unable to to write txn data on DISK {:#?}", e);
+                        //     break;
+                        // }
+                        match writeln!(txn_writer, "{}", txn_data) {
+                            Ok(_) => {
+                                ingestion_metrics.txn_events_accepted_by_writer.fetch_add(1, Ordering::Relaxed);
+                            },
+                            Err(e) => {
+                                eprintln!("Unable to to write txn data on DISK {:#?}", e);
+                                ingestion_metrics.txn_events_write_failures.fetch_add(1, Ordering::Relaxed);
+                                break;
+                            }
+                        }
                     }
-                };
-                if let Err(e) = writeln!(account_writer, "{}", account_data) {
-                    eprintln!("Unable to to write account data on DISK {:#?}", e);
                 }
             },
-            PluginEvent::Transaction(transaction_summary) => { 
-                println!("TRANSACTION SUMMARY IN WORKER THREAD {:#?}", transaction_summary);
-                // println!("TRANSACTION SUMMARY IN WORKER THREAD");
-                let txn_data = match to_string(&transaction_summary) {
-                    Ok(val) => {
-                        println!("THIS IS TXN SUMMARY AFTER CONVERSION {val}");
-                        val
-                    },
-                    Err(e) => {
-                        eprintln!("The TXN data didn't convert to json {:#?}", e);
-                        continue;
-                    }
-                };
-                if let Err(e) = writeln!(txn_writer, "{}", txn_data) {
-                    eprintln!("Unable to to write txn data on DISK {:#?}", e);
-                }
+            Err(e) => {
+                ingestion_metrics.channel_disconnected.fetch_add(1, Ordering::Relaxed);
+                eprintln!("MPSC channel Disconnected {e:?}");
+                break;
             }
-        }
+        
+        };
     }
 
     if let Err(e) = account_writer.flush() {
-        eprintln!("Failed to flush JSONL writer: {e}")
+        // ingestion_metrics.account_events_flush_failures.fetch_add(1, Ordering::Relaxed);
+        eprintln!("Failed to flush JSONL writer: {e}");
     }
     if let Err(e) = txn_writer.flush() {
-        eprintln!("Failed to flush JSONL writer: {e}")
+        // ingestion_metrics.txn_events_flush_failures.fetch_add(1, Ordering::Relaxed);
+        eprintln!("Failed to flush JSONL writer: {e}");
     }
     println!("INGESTION WORKER SHUTTING DOWN");
 }
