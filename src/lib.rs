@@ -310,8 +310,9 @@ impl GeyserPlugin for GeyserStreamPlugin {
             metrics.print_report();
         }
 
-        drop(self.ingestion_metrics.take());
+        println!("AFTER METRICS REPORT");
 
+        drop(self.ingestion_metrics.take());
         println!("GEYSER PLUGIN CLOSED");
     }
 }
@@ -523,7 +524,7 @@ fn set_account_summary(slot: u64, bank_id: u64, pubkey: String, owner: String, l
     account_summary
 }
    
-fn event_receiver_function(event_receiver: Receiver<PluginEvent>, ingestion_metrics: Arc<IngestionMetrics>) {
+pub fn event_receiver_function(event_receiver: Receiver<PluginEvent>, ingestion_metrics: Arc<IngestionMetrics>) {
 
     let account_file = OpenOptions::new().create(true).append(true).open("accounts_data.jsonl").expect("account data file not created");
     let txn_file = OpenOptions::new().create(true).append(true).open("txn_data.jsonl").expect("txn data file not created");
@@ -626,3 +627,7 @@ pub unsafe fn _create_plugin() -> *mut dyn GeyserPlugin  {
     let raw_plugin = Box::into_raw(plugin);
     raw_plugin
 }
+
+
+#[cfg(test)]
+mod tests;

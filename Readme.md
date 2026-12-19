@@ -60,3 +60,26 @@ SanitizedTransaction {
         3UfsttdteBfTsNLHCeoD9JfzWF3J6MndsetJUzi2aV33K6tYWxY4WgAYVCGmpGUFyHSF3qMLSPXsoMzLrW5Q81dT
     ]
 }
+
+
+
+
+
+
+solana-test-validator \
+  --ledger "$PWD/test-ledger" \
+  --geyser-plugin-config "$PWD/config.json"
+
+
+
+  ~/Desktop/OpenSource/ag/target/debug/agave-validator \
+  -l "$PWD/test-ledger" plugin unload geyser-stream-plugin
+
+
+  ls -l test-ledger/admin.rpc
+
+
+
+  solana-test-validator --geyser-plugin-config config.json
+
+  solana --url localhost transfer 7FDFKctXSEsEdRk83pzAaiudnBHk7ReYNzCL1jaR5cJD 1 --allow-unfunded-recipient

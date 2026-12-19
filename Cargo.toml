@@ -6,6 +6,13 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib"]
 
+[build]
+rustflags = ["-Awarnings"]
+
+[tests]
+rustflags = ["-Awarnings"]
+
+
 [dependencies]
 agave-geyser-plugin-interface = "=4.3.2"   # MUST equal `solana-test-validator --version`
 # agave-geyser-plugin-interface  = "../ag/geyser-plugin-interface"
